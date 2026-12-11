@@ -1,35 +1,89 @@
+<div align="center">
+
 # gemini-mac-control
 
-**English** | [简体中文](README_zh.md)
+**Ultra-lightweight, zero-dependency Go native MCP bridge for Gemini on macOS.**
 
-Ultra-lightweight, **zero-dependency Go** native MCP bridge that gives **Gemini for macOS** (and any local stdio MCP client) full unsandboxed control over your Mac via a private `launchd` daemon and Unix domain socket (`0600`).
+[![Release](https://img.shields.io/github/v/release/exposir/gemini-mac-control?style=flat-square)](https://github.com/exposir/gemini-mac-control/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/exposir/gemini-mac-control/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/exposir/gemini-mac-control/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f?style=flat-square)](go.mod)
+[![macOS](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20amd64-000000?style=flat-square&logo=apple)](https://github.com/exposir/gemini-mac-control/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-Built for developers who want **lowest latency, zero Python/Node runtime overhead, and full macOS native control** (AppleScript, Chrome/browser automation, Docker, Homebrew, GUI, screenshots, cross-directory file ops) without a heavy 25-tool web gateway.
+**English** · [简体中文](README_zh.md) · [Agent Install Contract (`AGENTS.md`)](AGENTS.md)
 
-## Why gemini-mac-control?
+</div>
 
-- **Single zero-dependency Go binary** (Go 1.22 stdlib only, ~2 MB) — no Python venv, no Node runtime, no HTTP proxy, no SQLite.
-- **Only 2 MCP tools (`host_exec` + `host_job`)** — minimal prompt/schema footprint, zero tool-routing confusion with your client's built-in tools.
-- **20s Auto-Async Promotion** — slow commands (builds, `brew install`, test suites) automatically promote into managed background jobs before hitting client MCP timeouts, with `host_job` (`list` / `status` / `wait` / `kill`) and process-group cleanup (`SIGTERM` → `SIGKILL`).
-- **Bounded Head + Tail Streaming Buffer** — caps daemon memory even on gigabyte logs while keeping both the start (40%) and end (60%, where stack traces live), with optional `strip_ansi`.
-- **Long-Lived Stateful MCP Proxy (`proxy`)** — wrap any local stdio MCP server (`chrome-devtools`, `playwright`, etc.) with `gemini-mac-control proxy <cmd>` so it runs directly on the unsandboxed macOS host.
-- **macOS TCC-Friendly** — consolidate Full Disk Access, Accessibility, and Screen Recording permissions onto a single binary, with atomic `mv -f` install and optional stable code-signing (`GEMINI_MAC_CONTROL_SIGN_ID`).
+`gemini-mac-control` connects sandboxed AI desktop clients (**Gemini for macOS**, Claude Desktop, Cursor, Codex, etc.) to your live macOS user session over a private `0600` Unix domain socket backed by a `launchd` daemon.
 
-## Quickstart (30 seconds)
+Give your agent direct, low-latency access to `/bin/zsh`, Homebrew, Docker/OrbStack, Git/SSH, AppleScript, Chrome/browser automation, screenshots, and other local stdio MCP servers — all in a single **~3.6 MB Go binary with zero external dependencies**.
 
-Requires macOS and Go 1.22+.
+<p align="center">
+  <img src="assets/architecture.svg" alt="gemini-mac-control architecture" width="860" />
+</p>
+
+## One-Prompt Agent Setup
+
+Just copy and paste this prompt into **Gemini, Claude Code, Codex, or Cursor** on your Mac — it will install, start the `launchd` daemon, register MCP, and run `doctor` automatically:
+
+```text
+Install and configure https://github.com/exposir/gemini-mac-control on my Mac.
+Run:
+curl -fsSL https://raw.githubusercontent.com/exposir/gemini-mac-control/main/install.sh | bash -s -- --configure-gemini
+Then run ~/.local/bin/gemini-mac-control doctor to verify everything is [OK], and tell me when I can restart Gemini.
+```
+
+> Or simply paste the repository URL into any coding agent — [`AGENTS.md`](AGENTS.md) is bundled in the repo with the exact setup and verification protocol.
+
+## One-Command Terminal Install
+
+No Go toolchain or `git clone` required (downloads the prebuilt `arm64`/`amd64` GitHub Release binary, installs the `launchd` agent, configures `~/.gemini/config/mcp_config.json`, and runs `doctor`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/exposir/gemini-mac-control/main/install.sh | bash -s -- --configure-gemini
+```
+
+Prefer building from source (requires Go 1.22+)?
 
 ```bash
 git clone https://github.com/exposir/gemini-mac-control.git
 cd gemini-mac-control
-./install.sh
+./install.sh --configure-gemini
 ```
 
-`install.sh` builds `~/.local/bin/gemini-mac-control`, installs & starts the `launchd` LaunchAgent (`io.github.exposir.gemini-mac-control`), runs `gemini-mac-control doctor`, and prints the MCP config snippet.
+Restart Gemini (or reconnect MCP) and you're live.
 
-### Register in Gemini for macOS
+## Why `gemini-mac-control`?
 
-Add to `~/.gemini/config/mcp_config.json`:
+| Dimension | `gemini-mac-control` | Heavy Remote Web Gateways |
+| :--- | :--- | :--- |
+| **Runtime & Footprint** | Single ~3.6 MB Go binary, **0 dependencies** | Python/Node runtime, venv, HTTP server, SQLite |
+| **MCP Tool Surface** | **2 tools** (`host_exec` + `host_job`) — tiny prompt budget | 20–25+ overlapping tools |
+| **Transport** | Private Unix Socket (`0600`), sub-millisecond overhead | Local HTTP proxy + OAuth + HTTPS tunnel |
+| **Long Commands** | **20s Auto-Async Promotion** (beats 25s client MCP timeout) | Manual polling or 40–60s HTTP timeout |
+| **Large Output Safety** | **Bounded 40% Head + 60% Tail** ring buffer (zero OOM) | Often buffers full output or drops trailing tracebacks |
+| **macOS Native Control** | First-class TCC consolidation (Full Disk, AX, Screen) | Usually disabled or restricted to workspace sandbox |
+| **Other Local MCPs** | Built-in long-lived stateful `proxy` mode | Heavy multi-server hub |
+
+## Key Features
+
+- **20-Second Auto-Async Promotion & Background Job Control**: Any synchronous `host_exec` call running longer than `20s` (configurable via `promote_after`) automatically promotes into a managed background job and returns a `job_id` + partial output — preventing client MCP timeouts on `brew install`, test suites, or builds. Use `async: true` to launch dev servers with no timeout, and control them with `host_job` (`list` / `status` / `wait` / `kill`) with full process-group (`Setpgid`) termination.
+- **Bounded Head + Tail Streaming Buffer**: Output streams directly into a fixed-memory head + rolling tail ring buffer. Even if a runaway command dumps gigabytes, daemon memory stays flat and the final stack trace (last 60% of budget) is always preserved. Pass `strip_ansi: true` for clean, color-free logs.
+- **Long-Lived Stateful MCP Proxy (`proxy`)**: Run any local stdio MCP server (`chrome-devtools`, `playwright`, `context7`, etc.) outside the client sandbox with full host environment and macOS TCC permissions via a single persistent process piped over the Unix socket.
+- **Built-in `doctor` Diagnostics**: One command checks daemon liveness/version/job counts, `0700`/`0600` socket permissions, binary SHA-256, `codesign` status, and `launchd` state.
+- **Apple Silicon Safe Updates**: `install.sh` always replaces binaries atomically (`mv -f`) to avoid macOS arm64 stale vnode code-signature `SIGKILL` crashes.
+
+## MCP Tools Reference
+
+| Tool | Key Arguments | Purpose |
+| :--- | :--- | :--- |
+| `host_exec` | `command` *(required)*, `cwd`, `stdin`, `timeout`, `login_shell`, `env`, `max_output_chars`, `strip_ansi`, `async`, `promote_after` | Execute commands on the macOS host via `/bin/zsh`. Pass multi-line scripts cleanly via `stdin`. |
+| `host_job` | `action` (`list` \| `status` \| `wait` \| `kill`), `job_id`, `wait_seconds`, `max_output_chars`, `strip_ansi` | Inspect, wait on, or terminate managed background and auto-promoted jobs. |
+
+## Proxy Any Local stdio MCP Out of the Sandbox
+
+Wrap any stateful stdio MCP server in `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -38,27 +92,7 @@ Add to `~/.gemini/config/mcp_config.json`:
       "command": "/Users/<your-username>/.local/bin/gemini-mac-control",
       "args": ["mcp"],
       "trust": true
-    }
-  }
-}
-```
-
-Restart Gemini (or reconnect MCP) and you're ready.
-
-## MCP Tools
-
-| Tool | Description |
-| :--- | :--- |
-| `host_exec` | Run `/bin/zsh -c` (or `-lc`) on the macOS host. Supports `cwd`, `stdin` (for clean multi-line scripts), `timeout`, `env`, `max_output_chars`, `strip_ansi`, `async`, and `promote_after` (default `20`s). |
-| `host_job` | Manage background / auto-promoted jobs: `action` in `list` \| `status` \| `wait` \| `kill`, with `job_id`, `wait_seconds`, `max_output_chars`, `strip_ansi`. |
-
-## Wrapping Other Local stdio MCPs (`proxy`)
-
-Run any stateful local stdio MCP server outside the client sandbox with full host environment and macOS TCC permissions:
-
-```json
-{
-  "mcpServers": {
+    },
     "chrome-devtools": {
       "command": "/Users/<your-username>/.local/bin/gemini-mac-control",
       "args": ["proxy", "npx", "-y", "chrome-devtools-mcp@latest"],
@@ -68,40 +102,32 @@ Run any stateful local stdio MCP server outside the client sandbox with full hos
 }
 ```
 
-## CLI & Diagnostics
+## CLI Commands & macOS TCC Tips
 
 ```bash
-gemini-mac-control ping      # Quick daemon liveness & active job count
-gemini-mac-control doctor    # Check daemon, socket 0600/0700 perms, binary SHA-256, codesign, launchd
-./uninstall.sh               # Unload LaunchAgent and remove binary/socket
+gemini-mac-control ping      # Fast liveness check (PID, version, running/retained jobs)
+gemini-mac-control doctor    # Full diagnostics (daemon, socket perms, binary, codesign, launchd)
+./uninstall.sh               # Unload LaunchAgent and remove binary & socket
 ```
 
-### Preserving macOS TCC Permissions Across Rebuilds
+### Keeping macOS TCC Permissions Across Rebuilds
 
-If you grant Full Disk Access / Accessibility / Screen Recording to `~/.local/bin/gemini-mac-control` in **System Settings → Privacy & Security**, set a stable local signing identity before rebuilding so macOS keeps your TCC grants intact:
+To grant GUI, screenshot, or cross-directory access, add `~/.local/bin/gemini-mac-control` under **System Settings → Privacy & Security** (**Full Disk Access**, **Accessibility**, **Screen & System Audio Recording**).
+
+If you rebuild from source often, sign with a stable local certificate so macOS preserves your TCC grants:
 
 ```bash
 GEMINI_MAC_CONTROL_SIGN_ID="Your Local Cert" ./install.sh
 ```
 
-## Architecture
+## Security Model
 
-```text
-Gemini / MCP Client (sandboxed)
-   │  stdio JSON-RPC 2.0
-   ▼
-gemini-mac-control mcp  (or: gemini-mac-control proxy <cmd>)
-   │  Unix Domain Socket (~/.local/share/gemini-mac-control/daemon.sock, 0600)
-   ▼
-gemini-mac-control daemon  (launchd LaunchAgent, unsandboxed macOS user session)
-   ├── /bin/zsh -c/-lc  (Setpgid process group, bounded head+tail buffer, 20s auto-async jobs)
-   └── long-lived proxied stdio MCP child processes
-```
+`gemini-mac-control` is a **single-user trusted local bridge** intended for your own macOS developer workstation:
 
-## Security Notice
-
-`gemini-mac-control` is designed as a **trusted single-user local host bridge** with full user-session privileges (similar to your local terminal). The Unix socket is restricted to owner-only (`0600`) inside a `0700` directory, and `sudo` still requires your password. Be cautious of prompt injection when browsing untrusted web content.
+- The Unix socket lives at `~/.local/share/gemini-mac-control/daemon.sock` (`0600` file inside a `0700` directory) — inaccessible to other local users or the network.
+- `sudo` still requires your macOS password.
+- Because `host_exec` runs with your normal user privileges, stay mindful of indirect prompt injection when asking your AI agent to browse untrusted web pages.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 exposir

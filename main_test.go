@@ -665,3 +665,58 @@ func TestDoctorSubcommand(t *testing.T) {
 		t.Fatalf("unexpected doctor output: %s", got)
 	}
 }
+
+
+func TestInstallScriptOneClickConfigMerge(t *testing.T) {
+	fakeHome := shortTempDir(t)
+	cfgDir := filepath.Join(fakeHome, ".gemini", "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatalf("mkdir cfgDir: %v", err)
+	}
+	cfgPath := filepath.Join(cfgDir, "mcp_config.json")
+	existing := `{"mcpServers":{"existing-tool":{"command":"/bin/echo","args":["ok"]}}}`
+	if err := os.WriteFile(cfgPath, []byte(existing), 0o644); err != nil {
+		t.Fatalf("write existing config: %v", err)
+	}
+
+	cmd := exec.Command("bash", "./install.sh", "--configure-gemini", "--skip-launchd")
+	cmd.Env = append(os.Environ(), "HOME="+fakeHome)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\nout=%s", err, string(out))
+	}
+
+	binPath := filepath.Join(fakeHome, ".local", "bin", "gemini-mac-control")
+	if fi, err := os.Stat(binPath); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("expected executable binary at %s, err=%v", binPath, err)
+	}
+
+	plistPath := filepath.Join(fakeHome, "Library", "LaunchAgents", "io.github.exposir.gemini-mac-control.plist")
+	plistBytes, err := os.ReadFile(plistPath)
+	if err != nil {
+		t.Fatalf("expected plist at %s: %v", plistPath, err)
+	}
+	if !strings.Contains(string(plistBytes), binPath) {
+		t.Fatalf("plist missing binary path %s", binPath)
+	}
+
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read merged mcp_config.json: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
+		t.Fatalf("invalid merged JSON: %v", err)
+	}
+	servers := parsed["mcpServers"].(map[string]any)
+	if _, ok := servers["existing-tool"]; !ok {
+		t.Fatalf("existing MCP server was clobbered: %#v", servers)
+	}
+	gmc, ok := servers["gemini-mac-control"].(map[string]any)
+	if !ok || gmc["command"] != binPath {
+		t.Fatalf("gemini-mac-control entry invalid: %#v", gmc)
+	}
+	if _, err := os.Stat(cfgPath + ".bak"); err != nil {
+		t.Fatalf("expected backup file %s.bak to exist", cfgPath)
+	}
+}
