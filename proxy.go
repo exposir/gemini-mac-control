@@ -81,6 +81,7 @@ func handleProxyOpen(conn net.Conn, reader *bufio.Reader, req daemonRequest) {
 	cmd.Env = env
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 1500 * time.Millisecond
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {

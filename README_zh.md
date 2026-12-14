@@ -30,8 +30,8 @@
 ```text
 请帮我在 Mac 上安装并配置 https://github.com/exposir/gemini-mac-control：
 1. 执行：curl -fsSL https://raw.githubusercontent.com/exposir/gemini-mac-control/main/install.sh | bash -s -- --configure-gemini
-2. 运行 ~/.local/bin/gemini-mac-control doctor 确认所有检查项均为 [OK]
-3. 完成后告诉我重启 Gemini 即可生效。
+2. 运行 ~/.local/bin/gemini-mac-control doctor 检查守护进程与 MCP 注册状态
+3. 完成后给我一条在 Gemini macOS 客户端（v1.156+）中完成首次授权激活的对话指令。
 ```
 
 > 仓库内置了 [`AGENTS.md`](AGENTS.md)，直接把仓库链接丢给任意 Coding Agent 也能按标准流程一键完成安装和校验。
@@ -52,7 +52,13 @@ cd gemini-mac-control
 ./install.sh --configure-gemini
 ```
 
-安装完成后重启 Gemini（或重连 MCP）即可直接使用。
+### Gemini macOS 客户端（v1.156+）首次激活说明
+
+自 **Gemini for macOS v1.156+** 起，客户端移除了对 `mcp_config.json` 的冷启动静默探测，要求**首次交互授权一次**后才会把工具 schema（`host_exec`、`host_job`）持久化缓存至本机 SwiftData（客户端默认 MCP 沙盒已放行 `~/.local`，无需额外关闭沙盒）：
+
+1. **在「自定义 → 关联应用」中完成一次性授权（最稳，不挑对话模式）**：终端运行 `open "googlegemini://?target=customize"`（或在客户端左边栏点 **`… 更多` → `自定义` → `关联应用` → `自定义` → `本地 MCP`**），填入名称 `gemini-mac-control`、命令 `/Users/<你的用户名>/.local/bin/gemini-mac-control mcp`，点击 **继续 → 勾选同意 → 关联**。
+   *（备选：先将对话模式从普通 `Carbon` 切到 **Spark / 任务模式**，再发 `请调用 start_mcp_server 启动本地 MCP 服务 gemini-mac-control，命令为 /Users/<你的用户名>/.local/bin/gemini-mac-control，参数为 ["mcp"]` 并点一次「允许」——普通 `Carbon` 模式不注入 `start_mcp_server`。）*
+2. **新对话调用方式**：授权一次后重启客户端也会常驻生效（运行 `gemini-mac-control doctor` 会显示 `[OK] gemini_app: SwiftData tool schema cached`）；在 Gemini v1.156+ 新对话中使用 **Spark / 任务模式** 或输入 **`@gemini-mac-control`** 即可调用宿主机工具。
 
 ## 为什么选择 `gemini-mac-control`？
 

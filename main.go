@@ -53,9 +53,10 @@ type daemonResponse struct {
 	Pong         bool         `json:"pong,omitempty"`
 	PID          int          `json:"pid,omitempty"`
 	Version      string       `json:"version,omitempty"`
-	RunningJobs  int          `json:"running_jobs,omitempty"`
-	RetainedJobs int          `json:"retained_jobs,omitempty"`
-	Error        string       `json:"error,omitempty"`
+	RunningJobs    int          `json:"running_jobs,omitempty"`
+	RetainedJobs   int          `json:"retained_jobs,omitempty"`
+	FullDiskAccess *bool        `json:"full_disk_access,omitempty"`
+	Error          string       `json:"error,omitempty"`
 	ExitCode     int          `json:"exit_code,omitempty"`
 	TimedOut     bool         `json:"timed_out,omitempty"`
 	Cwd          string       `json:"cwd,omitempty"`
@@ -192,12 +193,13 @@ func executeDaemonRequest(req daemonRequest) daemonResponse {
 	if req.Ping {
 		running, retained := defaultJobs.counts()
 		return daemonResponse{
-			OK:           true,
-			Pong:         true,
-			PID:          os.Getpid(),
-			Version:      serverVersion,
-			RunningJobs:  running,
-			RetainedJobs: retained,
+			OK:             true,
+			Pong:           true,
+			PID:            os.Getpid(),
+			Version:        serverVersion,
+			RunningJobs:    running,
+			RetainedJobs:   retained,
+			FullDiskAccess: probeFullDiskAccess(),
 		}
 	}
 	if req.JobAction != "" {
@@ -242,6 +244,7 @@ func executeDaemonRequest(req daemonRequest) daemonResponse {
 	cmd.Dir = cwd
 	cmd.Env = buildHostEnv(req.Env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 1500 * time.Millisecond
 
 	if req.Stdin != nil {
 		cmd.Stdin = strings.NewReader(*req.Stdin)

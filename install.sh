@@ -72,9 +72,22 @@ fi
 
 chmod +x "$TMP_BIN"
 
-# Optional stable local codesign identity to preserve macOS TCC permissions across rebuilds
-if [[ -n "${GEMINI_MAC_CONTROL_SIGN_ID:-}" ]]; then
-  codesign --force --sign "$GEMINI_MAC_CONTROL_SIGN_ID" "$TMP_BIN"
+# Prefer a stable local Apple Developer signing identity (preserves macOS TCC grants across rebuilds
+# and avoids adhoc Gatekeeper cold-scan delays). Set GEMINI_MAC_CONTROL_SIGN_ID="-" to force adhoc.
+SIGN_ID="${GEMINI_MAC_CONTROL_SIGN_ID:-}"
+if [[ -z "$SIGN_ID" && "$SKIP_LAUNCHD" -eq 0 && "$(uname -s)" == "Darwin" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'"' '/"(Developer ID Application|Apple Development):/{print $2; exit}')"
+fi
+if [[ -n "$SIGN_ID" && "$SIGN_ID" != "-" ]]; then
+  if codesign --force --identifier "$LABEL" --sign "$SIGN_ID" "$TMP_BIN" 2>/dev/null; then
+    echo "==> Signed binary with $SIGN_ID (stable TCC identity)"
+  else
+    echo "==> Warning: signing with '$SIGN_ID' failed; falling back to adhoc signature" >&2
+    codesign --force --identifier "$LABEL" --sign - "$TMP_BIN" 2>/dev/null || true
+  fi
+else
+  codesign --force --identifier "$LABEL" --sign - "$TMP_BIN" 2>/dev/null || true
 fi
 
 # Atomic replace avoids macOS arm64 stale vnode code-signature cache (SIGKILL)
@@ -111,8 +124,44 @@ cat > "$PLIST_DST" <<PLIST
 </plist>
 PLIST
 
+if [[ "$CONFIGURE_GEMINI" -eq 1 ]]; then
+  mkdir -p "$(dirname "$MCP_CONFIG")"
+  python3 - "$MCP_CONFIG" "$BIN_PATH" <<'PY'
+import json, shutil, sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+bin_path = sys.argv[2]
+target_path = cfg_path.resolve() if cfg_path.is_symlink() else cfg_path
+
+data = {}
+if target_path.exists() and target_path.read_text(encoding="utf-8").strip():
+    shutil.copy2(target_path, str(cfg_path) + ".bak")
+    data = json.loads(target_path.read_text(encoding="utf-8"))
+
+if not isinstance(data, dict):
+    data = {}
+servers = data.setdefault("mcpServers", {})
+servers["gemini-mac-control"] = {
+    "command": bin_path,
+    "args": ["mcp"],
+    "description": "Execute macOS host commands and manage background jobs outside the sandbox",
+    "trust": True,
+}
+target_path.parent.mkdir(parents=True, exist_ok=True)
+target_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"==> Updated {cfg_path} (registered gemini-mac-control -> {bin_path})")
+PY
+fi
+
 if [[ "$SKIP_LAUNCHD" -eq 0 ]]; then
   launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    if ! launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
   launchctl bootstrap "gui/$UID_NUM" "$PLIST_DST"
   launchctl kickstart -k "gui/$UID_NUM/$LABEL"
 
@@ -125,32 +174,7 @@ if [[ "$SKIP_LAUNCHD" -eq 0 ]]; then
   "$BIN_PATH" doctor
 fi
 
-if [[ "$CONFIGURE_GEMINI" -eq 1 ]]; then
-  mkdir -p "$(dirname "$MCP_CONFIG")"
-  python3 - "$MCP_CONFIG" "$BIN_PATH" <<'PY'
-import json, shutil, sys
-from pathlib import Path
-
-cfg_path = Path(sys.argv[1])
-bin_path = sys.argv[2]
-
-data = {}
-if cfg_path.exists() and cfg_path.read_text(encoding="utf-8").strip():
-    shutil.copy2(cfg_path, str(cfg_path) + ".bak")
-    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-
-if not isinstance(data, dict):
-    data = {}
-servers = data.setdefault("mcpServers", {})
-servers["gemini-mac-control"] = {
-    "command": bin_path,
-    "args": ["mcp"],
-    "trust": True,
-}
-cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-print(f"==> Updated {cfg_path} (registered gemini-mac-control -> {bin_path})")
-PY
-else
+if [[ "$CONFIGURE_GEMINI" -eq 0 ]]; then
   cat <<EOF
 
 ==> Add this to your MCP client config (e.g. $MCP_CONFIG), or re-run with --configure-gemini:
@@ -159,9 +183,20 @@ else
     "gemini-mac-control": {
       "command": "$BIN_PATH",
       "args": ["mcp"],
+      "description": "Execute macOS host commands and manage background jobs outside the sandbox",
       "trust": true
     }
   }
 }
 EOF
 fi
+
+cat <<EOF
+
+==> Gemini for macOS (v1.156+) one-time activation:
+    Gemini Desktop requires a one-time approval before caching local MCP tools across restarts:
+    1) Run: open "googlegemini://?target=customize"
+       Then click Connected Apps -> Custom -> Local MCP, enter Name "gemini-mac-control" and Command "$BIN_PATH mcp", and click Connect.
+       (Or in a Task Mode / Spark chat, send: Call start_mcp_server for "gemini-mac-control" with command "$BIN_PATH" and args ["mcp"], then click Allow.)
+    2) In new Gemini chats, use Task Mode (Spark) or mention @gemini-mac-control to invoke host_exec / host_job.
+EOF

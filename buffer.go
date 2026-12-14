@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"unicode/utf8"
 )
@@ -133,16 +134,17 @@ func (b *boundedStream) Render(maxChars int, stripANSI bool) string {
 		combined := make([]byte, 0, len(headCopy)+len(tailCopy))
 		combined = append(combined, headCopy...)
 		combined = append(combined, tailCopy...)
-		s := string(combined)
+		s := strings.ToValidUTF8(string(combined), "\uFFFD")
 		if stripANSI {
 			s = stripANSIEscapes(s)
 		}
 		return truncateHeadTail(s, maxChars)
 	}
 
-	// Trim potentially split UTF-8 sequences at the head/tail cut boundaries.
-	headStr := trimTrailingInvalidUTF8(headCopy)
-	tailStr := trimLeadingInvalidUTF8(tailCopy)
+	// Trim split multi-byte UTF-8 sequences at the head/tail cut boundaries in O(1),
+	// then sanitize any interior raw binary bytes in O(N) single pass.
+	headStr := trimTrailingSplitUTF8(headCopy)
+	tailStr := trimLeadingSplitUTF8(tailCopy)
 	if stripANSI {
 		headStr = stripANSIEscapes(headStr)
 		tailStr = stripANSIEscapes(tailStr)
@@ -174,18 +176,22 @@ func stripANSIEscapes(s string) string {
 	return ansiEscapeRe.ReplaceAllString(s, "")
 }
 
-func trimTrailingInvalidUTF8(b []byte) string {
-	for len(b) > 0 && !utf8.Valid(b) {
+func trimTrailingSplitUTF8(b []byte) string {
+	for trimmed := 0; trimmed < utf8.UTFMax-1 && len(b) > 0; trimmed++ {
+		r, size := utf8.DecodeLastRune(b)
+		if r != utf8.RuneError || size != 1 {
+			break
+		}
 		b = b[:len(b)-1]
 	}
-	return string(b)
+	return strings.ToValidUTF8(string(b), "\uFFFD")
 }
 
-func trimLeadingInvalidUTF8(b []byte) string {
-	for len(b) > 0 && !utf8.Valid(b) {
+func trimLeadingSplitUTF8(b []byte) string {
+	for trimmed := 0; trimmed < utf8.UTFMax-1 && len(b) > 0 && !utf8.RuneStart(b[0]); trimmed++ {
 		b = b[1:]
 	}
-	return string(b)
+	return strings.ToValidUTF8(string(b), "\uFFFD")
 }
 
 func truncateHeadTail(s string, limit int) string {

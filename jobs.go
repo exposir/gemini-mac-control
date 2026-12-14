@@ -34,6 +34,7 @@ type jobSummary struct {
 
 type managedJob struct {
 	mu         sync.Mutex
+	seq        uint64
 	id         string
 	command    string
 	cwd        string
@@ -125,11 +126,11 @@ func newJobManager() *jobManager {
 
 var defaultJobs = newJobManager()
 
-func (m *jobManager) nextID() string {
+func (m *jobManager) nextID() (uint64, string) {
 	n := m.seq.Add(1)
 	var b [2]byte
 	_, _ = rand.Read(b[:])
-	return fmt.Sprintf("j-%d-%s", n, hex.EncodeToString(b[:]))
+	return n, fmt.Sprintf("j-%d-%s", n, hex.EncodeToString(b[:]))
 }
 
 func (m *jobManager) register(job *managedJob) {
@@ -168,19 +169,27 @@ func (m *jobManager) list() []jobSummary {
 	}
 	m.mu.Unlock()
 
-	out := make([]jobSummary, 0, len(all))
-	for _, j := range all {
-		out = append(out, j.summary())
+	type entry struct {
+		seq uint64
+		sum jobSummary
 	}
-	sort.Slice(out, func(i, k int) bool {
-		if out[i].Status == "running" && out[k].Status != "running" {
+	entries := make([]entry, 0, len(all))
+	for _, j := range all {
+		entries = append(entries, entry{seq: j.seq, sum: j.summary()})
+	}
+	sort.Slice(entries, func(i, k int) bool {
+		if entries[i].sum.Status == "running" && entries[k].sum.Status != "running" {
 			return true
 		}
-		if out[i].Status != "running" && out[k].Status == "running" {
+		if entries[i].sum.Status != "running" && entries[k].sum.Status == "running" {
 			return false
 		}
-		return out[i].StartedAt > out[k].StartedAt
+		return entries[i].seq > entries[k].seq
 	})
+	out := make([]jobSummary, len(entries))
+	for i, e := range entries {
+		out[i] = e.sum
+	}
 	return out
 }
 
@@ -216,8 +225,10 @@ func (m *jobManager) startManagedJob(cmd *exec.Cmd, command, cwd string, stdoutB
 		return nil, err
 	}
 
+	seq, id := m.nextID()
 	job := &managedJob{
-		id:        m.nextID(),
+		seq:       seq,
+		id:        id,
 		command:   command,
 		cwd:       cwd,
 		pid:       cmd.Process.Pid,
@@ -267,7 +278,7 @@ func (m *jobManager) startManagedJob(cmd *exec.Cmd, command, cwd string, stdoutB
 			var exitErr *exec.ExitError
 			if errors.As(waitErr, &exitErr) {
 				exitCode = exitErr.ExitCode()
-			} else {
+			} else if !errors.Is(waitErr, exec.ErrWaitDelay) {
 				exitCode = -1
 			}
 		}

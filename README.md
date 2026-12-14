@@ -31,7 +31,7 @@ Just copy and paste this prompt into **Gemini, Claude Code, Codex, or Cursor** o
 Install and configure https://github.com/exposir/gemini-mac-control on my Mac.
 Run:
 curl -fsSL https://raw.githubusercontent.com/exposir/gemini-mac-control/main/install.sh | bash -s -- --configure-gemini
-Then run ~/.local/bin/gemini-mac-control doctor to verify everything is [OK], and tell me when I can restart Gemini.
+Then run ~/.local/bin/gemini-mac-control doctor to verify health, and give me the exact one-time approval prompt for Gemini Desktop (v1.156+).
 ```
 
 > Or simply paste the repository URL into any coding agent — [`AGENTS.md`](AGENTS.md) is bundled in the repo with the exact setup and verification protocol.
@@ -52,7 +52,13 @@ cd gemini-mac-control
 ./install.sh --configure-gemini
 ```
 
-Restart Gemini (or reconnect MCP) and you're live.
+### One-Time Activation in Gemini for macOS (v1.156+)
+
+Starting with **Gemini for macOS v1.156+**, Gemini Desktop requires a one-time user approval before caching local MCP tool schemas (`host_exec`, `host_job`) across restarts (note: `~/.local` is allowed by Gemini's default MCP sandbox, so no custom sandbox tweak is needed):
+
+1. **Approve once in Customize → Connected Apps (recommended, works in any mode)**: Run `open "googlegemini://?target=customize"` (or click **More `…` → Customize → Connected Apps → Custom → Local MCP** in Gemini), enter Name `gemini-mac-control` and Command `/Users/<your-username>/.local/bin/gemini-mac-control mcp`, and click **Continue → Connect**.
+   *(Alternative: switch the chat mode picker from `Carbon` to **Task Mode / Spark**, send `Call start_mcp_server to start local MCP server "gemini-mac-control" with command "/Users/<your-username>/.local/bin/gemini-mac-control" and args ["mcp"]`, and click **Allow** once.)*
+2. **Using in new chats**: Once cached, tools persist across restarts (`gemini-mac-control doctor` shows `[OK] gemini_app: SwiftData tool schema cached`). In Gemini v1.156+, use **Task Mode (Spark)** or mention **`@gemini-mac-control`** in a new chat to activate local MCP tools.
 
 ## Why `gemini-mac-control`?
 
