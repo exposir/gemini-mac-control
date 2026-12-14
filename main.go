@@ -19,7 +19,7 @@ import (
 
 const (
 	protocolVersion  = "2024-11-05"
-	serverVersion    = "0.1.0"
+	serverVersion    = "0.2.0"
 	defaultTimeout   = 120
 	maxTimeout       = 600
 	defaultMaxOutput = 60000

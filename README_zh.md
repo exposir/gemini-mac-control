@@ -58,7 +58,26 @@ cd gemini-mac-control
 
 1. **在「自定义 → 关联应用」中完成一次性授权（最稳，不挑对话模式）**：终端运行 `open "googlegemini://?target=customize"`（或在客户端左边栏点 **`… 更多` → `自定义` → `关联应用` → `自定义` → `本地 MCP`**），填入名称 `gemini-mac-control`、命令 `/Users/<你的用户名>/.local/bin/gemini-mac-control mcp`，点击 **继续 → 勾选同意 → 关联**。
    *（备选：先将对话模式从普通 `Carbon` 切到 **Spark / 任务模式**，再发 `请调用 start_mcp_server 启动本地 MCP 服务 gemini-mac-control，命令为 /Users/<你的用户名>/.local/bin/gemini-mac-control，参数为 ["mcp"]` 并点一次「允许」——普通 `Carbon` 模式不注入 `start_mcp_server`。）*
-2. **新对话调用方式**：授权一次后重启客户端也会常驻生效（运行 `gemini-mac-control doctor` 会显示 `[OK] gemini_app: SwiftData tool schema cached`）；在 Gemini v1.156+ 新对话中使用 **Spark / 任务模式** 或输入 **`@gemini-mac-control`** 即可调用宿主机工具。
+2. **新对话调用方式（避免落回内置断网沙箱与云端联网弹窗）**：授权一次后重启客户端也会常驻生效（运行 `~/.local/bin/gemini-mac-control doctor` 会显示 `[OK] gemini_app: SwiftData tool schema cached`）。在 Gemini v1.156+ 中，新对话凡是需要本机 CLI、联网查询（`brew` / `curl` / `git` / `docker`）或跨目录读写，**首句直接输入 `@gemini-mac-control`** 即可 100% 强制挂载并零弹窗执行（不带 `@gemini-mac-control` 时，客户端不会注入自定义本地 MCP，模型会先撞内置断网 `run_command`，再退回 Google 云端虚拟机并弹出联网确认框）。
+
+<details>
+<summary>可选：直接可用的 Gemini 桌面端 Skill 模板（自定义 → 技能 → 创建）</summary>
+
+- **名称**：`gemini-mac-control`
+- **说明**：`使用本地 MCP 服务 gemini-mac-control（host_exec / host_job）在 macOS 宿主机执行命令行工具、查询系统与软件升级、访问网络资源、运行浏览器任务、操作 Docker/OrbStack 容器及读写本地项目目录。`
+- **指令**：
+
+```markdown
+# gemini-mac-control
+
+使用常驻 macOS 本地 MCP 服务 `gemini-mac-control` 执行本机命令与后台任务，用于需要完整 macOS 工具链、本地网络访问或跨目录读写的开发与运维场景。
+
+1. 涉及 macOS 本机命令、软件与系统更新检查（如 `brew outdated`、`softwareupdate`）、本地网络请求、跨目录项目代码读写、浏览器或容器操作时，优先直接调用本地 MCP `gemini-mac-control` 的 `host_exec` 和 `host_job`，无需先在离线命令行环境试错，也无需切换到远端计算机。
+2. 执行多行脚本（`bash -s`、`python3 -`、`osascript -`）时，通过 `stdin` 参数传入脚本内容，避免引号转义问题。
+3. 同步命令超过 `promote_after`（默认 20 秒）会自动转为后台托管任务；耗时命令或常驻服务可直接传 `async: true`，并通过 `host_job`（`wait` / `status` / `list` / `kill`）查看进度或按进程组终止。
+```
+
+</details>
 
 ## 为什么选择 `gemini-mac-control`？
 
@@ -77,7 +96,7 @@ cd gemini-mac-control
 - **20 秒慢命令自动升格 + 后台 Job 托管**：同步执行 `host_exec` 超过 `20s`（可通过 `promote_after` 调节）自动升格为后台托管 job 并返回 `job_id` 与当前日志，跑 `brew install`、全量测试或大型构建不再触发客户端超时；传 `async: true` 可直接托管无超时的本地 dev server，通过 `host_job`（`list` / `status` / `wait` / `kill`）随时查看日志或按进程组（`Setpgid`）一键干净收掉。
 - **有界头尾流式缓冲 + ANSI 去噪**：输出边写边落入固定内存上限的头窗口 + 环形尾缓冲，即便命令吐出 GB 级日志也不会 OOM；超限时保留 40% 头部 + 60% 尾部，确保末尾 traceback 完整可见；支持 `strip_ansi: true` 清理颜色转义码。
 - **长连接有状态 MCP 代理（`proxy`）**：在任意本地 stdio MCP（如 `chrome-devtools`、`playwright`）前套一层 `gemini-mac-control proxy`，即可通过宿主机 daemon 维持单一长生命周期进程，直接享受完整宿主机环境与 macOS TCC 权限。
-- **一键诊断 `doctor` 与 Apple Silicon 原子替换**：`gemini-mac-control doctor` 一次性检查守护进程版本/PID/job 数、socket `0600`/`0700` 权限、二进制 SHA-256、签名状态与 `launchd` 运行态；安装脚本全程使用 `mv -f` 原子替换，彻底杜绝 macOS arm64 签名缓存导致的 `SIGKILL`。
+- **一键诊断 `doctor` 与 Apple Silicon 原子替换**：`gemini-mac-control doctor` 一次性检查守护进程版本/PID/job 数、socket `0600`/`0700` 权限、二进制 SHA-256、签名证书、守护进程真实 Full Disk Access（`macos_tcc`）、`launchd` 运行态、`mcp_config.json` 与 `Gemini.app` SwiftData 工具缓存；安装脚本全程使用 `mv -f` 原子替换，彻底杜绝 macOS arm64 签名缓存导致的 `SIGKILL`。
 
 ## MCP 工具说明
 
@@ -110,12 +129,12 @@ cd gemini-mac-control
 ## 常用 CLI 与 macOS TCC 权限提示
 
 ```bash
-gemini-mac-control ping      # 快速验活（PID、版本、运行中/保留 job 数）
-gemini-mac-control doctor    # 全链路健康诊断
-./uninstall.sh               # 卸载 LaunchAgent 并清理二进制与 socket
+~/.local/bin/gemini-mac-control ping      # 快速验活（PID、版本、运行中/保留 job 数）
+~/.local/bin/gemini-mac-control doctor    # 全链路 9 项健康诊断（含 TCC 与 Gemini.app 缓存）
+curl -fsSL https://raw.githubusercontent.com/exposir/gemini-mac-control/main/uninstall.sh | bash  # 一行卸载（无需 clone 仓库）
 ```
 
-如需 GUI 操控、截屏或跨目录访问，在 **系统设置 → 隐私与安全性** 中将 `~/.local/bin/gemini-mac-control` 加入 **完全磁盘访问权限**、**辅助功能** 与 **录屏与系统录音**。若频繁重编译，可通过固定本地签名证书保活 TCC 授权：
+如需跨目录免弹窗访问、GUI 操控或截屏，在 **系统设置 → 隐私与安全性** 中一次性将 `~/.local/bin/gemini-mac-control` 加入 **完全磁盘访问权限**（以及按需加入 **辅助功能** / **录屏与系统录音**）。`install.sh` 在 macOS 上会自动检测钥匙串里可用的 `Developer ID Application` 或 `Apple Development` 证书签名以永久保活 TCC 授权（也可手动指定证书，或设 `GEMINI_MAC_CONTROL_SIGN_ID="-"` 强制 adhoc）：
 
 ```bash
 GEMINI_MAC_CONTROL_SIGN_ID="Your Local Cert" ./install.sh
